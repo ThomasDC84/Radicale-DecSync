@@ -119,27 +119,47 @@ class Collection(storage.Collection, CollectionHrefMappingsMixin):
 
             self.load_hrefs(sync_type)
 
-    def upload(self, href, orig_item, update_decsync=True):
-        result = super().upload(href, orig_item)
-        if isinstance(result, tuple):
-            item = next((x for x in result if hasattr(x, "uid")), result[1])
-        else:
-            item = result
-        if update_decsync:
-            if hasattr(self, 'decsync'):
-                tag = self.get_meta("tag")
-                if tag == "VCALENDAR":
-                    supported = (self.get_meta("C:supported-calendar-component-set") or "VEVENT,VTODO,VJOURNAL").split(",")
-                    if len(supported) > 1 and item.component_name != "VEVENT":
-                        raise RuntimeError("Component not supported by old DecSync.")
-                self.set_href(item.uid, href)
-                # Ensure structured data (lists/tuples) are stringified before serialization
-                for component in item.vobject_item.getChildren():
-                    component_value = getattr(component, 'value', None)
-                    if isinstance(component_value, (list, tuple)):
-                        component.value = ";".join(str(x) for x in component_value)
-                self.decsync.set_entry(["resources", item.uid], None, item.serialize())
-        return result
+def upload(self, href, orig_item, update_decsync=True):
+    update_decsync = update_decsync and hasattr(self, "decsync")
+
+    if update_decsync:
+        tag = self.get_meta("tag")
+
+        # Validate the component before Radicale saves the element.
+        if tag == "VCALENDAR":
+            supported = (
+                self.get_meta("C:supported-calendar-component-set")
+                or "VEVENT,VTODO,VJOURNAL"
+            ).split(",")
+
+            if len(supported) > 1 and orig_item.component_name != "VEVENT":
+                raise RuntimeError(
+                    "Component not supported by old DecSync."
+                )
+
+        # Normalize before saving, so that the same version
+        # of the object is used by Radicale and DecSync.
+        for component in orig_item.vobject_item.getChildren():
+            component_value = getattr(component, "value", None)
+            if isinstance(component_value, (list, tuple)):
+                component.value = ";".join(str(x) for x in component_value)
+
+    result = super().upload(href, orig_item)
+
+    if isinstance(result, tuple):
+        item = next((x for x in result if hasattr(x, "uid")), result[1])
+    else:
+        item = result
+
+    if update_decsync:
+        self.set_href(item.uid, href)
+        self.decsync.set_entry(
+            ["resources", item.uid],
+            None,
+            item.serialize()
+        )
+
+    return result
 
     def delete(self, href=None, update_decsync=True):
         if update_decsync and hasattr(self, "decsync"):
