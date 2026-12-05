@@ -142,7 +142,7 @@ class Collection(storage.Collection, CollectionHrefMappingsMixin):
         return result
 
     def delete(self, href=None, update_decsync=True):
-        if update_decsync:
+        if update_decsync and hasattr(self, "decsync"):
             if href is None:
                 self.decsync.set_entry(["info"], "deleted", True)
             else:
@@ -155,12 +155,15 @@ class Collection(storage.Collection, CollectionHrefMappingsMixin):
             old_value = self.get_meta(key)
             if old_value == value:
                 continue
+                
             if key == "D:displayname":
-                if update_decsync:
+                if update_decsync and hasattr(self, "decsync"):
                     self.decsync.set_entry(["info"], "name", value)
+                    
             elif key == "ICAL:calendar-color":
-                if update_decsync:
+                if update_decsync and hasattr(self, "decsync"):
                     self.decsync.set_entry(["info"], "color", value)
+                    
             elif key == "C:supported-calendar-component-set" and old_value != None:
                 # Changing the supported components is not allowed
                 props[key] = old_value
