@@ -271,18 +271,24 @@ class Storage(storage.Storage):
 
     def move(self, item, to_collection, to_href):
         raise NotImplementedError
-
+        
     def create_collection(self, href, items=None, props=None):
         attributes = _get_attributes_from_path(href)
+    
         if props is None or len(attributes) != 2:
             return super().create_collection(href, items, props)
+    
         username, collection = attributes
-
+        props = props.copy()
         tag = props.get("tag")
+    
         if tag == "VADDRESSBOOK":
             sync_type = "contacts"
+            collection_items = items
+    
         elif tag == "VCALENDAR":
             components = props.get("C:supported-calendar-component-set")
+    
             if components is None:
                 if collection.startswith("calendars-"):
                     components = "VEVENT"
@@ -291,37 +297,74 @@ class Storage(storage.Storage):
                 elif collection.startswith("memos-"):
                     components = "VJOURNAL"
                 else:
-                    # Default
                     components = "VEVENT"
-            components = components.split(",")
-            component = components[0]
-            if component == "VEVENT":
-                sync_type = "calendars"
-            elif component == "VTODO":
-                sync_type = "tasks"
-            elif component == "VJOURNAL":
-                sync_type = "memos"
-            else:
-                raise RuntimeError("Unknown component " + component)
-            props["C:supported-calendar-component-set"] = component
+    
+            components = [
+                component.strip()
+                for component in components.split(",")
+                if component.strip()
+            ]
+    
+            if not components:
+                raise RuntimeError("No calendar components specified")
+    
+            component_to_sync_type = {
+                "VEVENT": "calendars",
+                "VTODO": "tasks",
+                "VJOURNAL": "memos",
+            }
+    
+            for component in components:
+                if component not in component_to_sync_type:
+                    raise RuntimeError("Unknown component " + component)
+    
+            sync_type = component_to_sync_type[components[0]]
+    
+            def items_for(component_name):
+                if items is None:
+                    return None
+                return [
+                    item for item in items
+                    if item.component_name == component_name
+                ]
+    
+            # Create collections for add-ons
             for extra_component in components[1:]:
+                extra_sync_type = component_to_sync_type[extra_component]
                 tmp_props = props.copy()
                 tmp_props["C:supported-calendar-component-set"] = extra_component
-                self.create_collection(href, items, tmp_props)
+    
+                # Se l'href non corrisponde al tipo, la chiamata ricorsiva
+                # ricaverà il percorso corretto in base a extra_sync_type.
+                self.create_collection(
+                    href,
+                    items_for(extra_component),
+                    tmp_props,
+                )
+    
+            # The main collection manages the first component
+            props["C:supported-calendar-component-set"] = components[0]
+            collection_items = items_for(components[0])
+    
         else:
-            raise RuntimeError("Unknown tag " + tag)
-
+            raise RuntimeError("Unknown tag " + str(tag))
+    
         if collection.startswith(sync_type + "-"):
-            path = href 
+            path = href
         else:
             path = "/%s/%s-%s/" % (username, sync_type, collection)
+    
         result = super().create_collection(path, None, props)
+    
         if isinstance(result, tuple):
             col = next((x for x in result if hasattr(x, "get_href")), result[0])
         else:
             col = result
-        if items is not None:
-            for item in items:
-                href = col.get_href(item.uid)
-                col.upload(href, item)    
+    
+        if collection_items is not None:
+            for item in collection_items:
+                item_href = col.get_href(item.uid)
+                col.upload(item_href, item)
+    
         return result
+    
