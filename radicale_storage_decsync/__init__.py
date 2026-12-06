@@ -73,13 +73,20 @@ def load_hrefs(self, sync_type):
         return self._hrefs.get(uid, uid + self._suffix)
 
     def set_href(self, uid, href):
-        if href == self.get_href(uid):
+        old_href = self._hrefs.get(uid)
+        if href == old_href:
             return
+    
+        # Rimuove la vecchia associazione inversa.
+        if old_href is not None:
+            self._uids.pop(old_href, None)
+    
         self._hrefs[uid] = href
         self._uids[href] = uid
+    
         with self._atomic_write(self._hrefs_path, "w") as f:
             json.dump(self._hrefs, f)
-
+    
     def get_uid(self, href):
         return self._uids.get(href, href[:-len(self._suffix)])
 
