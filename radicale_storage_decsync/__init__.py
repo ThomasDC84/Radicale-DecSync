@@ -203,14 +203,33 @@ def upload(self, href, orig_item, update_decsync=True):
         )
 
     return result
-
+    
     def delete(self, href=None, update_decsync=True):
-        if update_decsync and hasattr(self, "decsync"):
-            if href is None:
+        has_decsync = hasattr(self, "decsync")
+    
+        if href is None:
+            if update_decsync and has_decsync:
                 self.decsync.set_entry(["info"], "deleted", True)
-            else:
+    
+        else:
+            uid = None
+    
+            if hasattr(self, "_uids"):
                 uid = self.get_uid(href)
+    
+            if update_decsync and has_decsync:
+                if uid is None:
+                    uid = self.get_uid(href)
                 self.decsync.set_entry(["resources", uid], None, None)
+    
+            # Rimuove e salva la mappatura locale, se esiste.
+            if uid is not None and uid in self._hrefs:
+                mapped_href = self._hrefs.pop(uid)
+                self._uids.pop(mapped_href, None)
+    
+                with self._atomic_write(self._hrefs_path, "w") as f:
+                    json.dump(self._hrefs, f)
+    
         super().delete(href)
 
     def set_meta(self, props, update_decsync=True):
