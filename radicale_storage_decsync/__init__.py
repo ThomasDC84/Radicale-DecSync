@@ -18,55 +18,55 @@ def _get_attributes_from_path(path):
     return attributes
 
 class CollectionHrefMappingsMixin:
-def load_hrefs(self, sync_type):
-    if sync_type == "contacts":
-        self._suffix = ".vcf"
-    else:
-        self._suffix = ".ics"
+    def load_hrefs(self, sync_type):
+        if sync_type == "contacts":
+            self._suffix = ".vcf"
+        else:
+            self._suffix = ".ics"
 
-    self._hrefs_path = os.path.join(
-        self._filesystem_path, ".Radicale.hrefs"
-    )
-
-    try:
-        with open(self._hrefs_path, encoding="utf-8") as f:
-            self._hrefs = json.load(f)
-    except FileNotFoundError:
-        self._hrefs = {}
-    except json.JSONDecodeError:
-        log.logger.error(
-            "radicale_storage_decsync: invalid JSON in %s",
-            self._hrefs_path,
-            exc_info=True,
-        )
-        raise
-    except OSError:
-        log.logger.error(
-            "radicale_storage_decsync: cannot read %s",
-            self._hrefs_path,
-            exc_info=True,
-        )
-        raise
-
-    # Validazione del contenuto caricato
-    if not isinstance(self._hrefs, dict):
-        raise ValueError(
-            "Invalid href mapping format in " + self._hrefs_path
+        self._hrefs_path = os.path.join(
+            self._filesystem_path, ".Radicale.hrefs"
         )
 
-    for uid, href in self._hrefs.items():
-        if not isinstance(uid, str) or not isinstance(href, str):
-            raise ValueError(
-                "Invalid UID/href entry in " + self._hrefs_path
+        try:
+            with open(self._hrefs_path, encoding="utf-8") as f:
+                self._hrefs = json.load(f)
+        except FileNotFoundError:
+            self._hrefs = {}
+        except json.JSONDecodeError:
+            log.logger.error(
+                "radicale_storage_decsync: invalid JSON in %s",
+                self._hrefs_path,
+                exc_info=True,
             )
-        if not uid or not href:
+            raise
+        except OSError:
+            log.logger.error(
+                "radicale_storage_decsync: cannot read %s",
+                self._hrefs_path,
+                exc_info=True,
+            )
+            raise
+
+        # Validazione del contenuto caricato
+        if not isinstance(self._hrefs, dict):
             raise ValueError(
-                "Empty UID/href entry in " + self._hrefs_path
+                "Invalid href mapping format in " + self._hrefs_path
             )
 
-    self._uids = {}
-    for uid, href in self._hrefs.items():
-        self._uids[href] = uid
+        for uid, href in self._hrefs.items():
+            if not isinstance(uid, str) or not isinstance(href, str):
+                raise ValueError(
+                    "Invalid UID/href entry in " + self._hrefs_path
+                )
+            if not uid or not href:
+                raise ValueError(
+                    "Empty UID/href entry in " + self._hrefs_path
+                )
+
+        self._uids = {}
+        for uid, href in self._hrefs.items():
+            self._uids[href] = uid
 
 
     def get_href(self, uid):
