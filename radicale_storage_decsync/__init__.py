@@ -64,9 +64,7 @@ class CollectionHrefMappingsMixin:
                     "Empty UID/href entry in " + self._hrefs_path
                 )
 
-        self._uids = {}
-        for uid, href in self._hrefs.items():
-            self._uids[href] = uid
+        self._uids = {href: uid for uid, href in self._hrefs.items()}
 
 
     def get_href(self, uid):
@@ -76,17 +74,16 @@ class CollectionHrefMappingsMixin:
         old_href = self._hrefs.get(uid)
         if href == old_href:
             return
-    
-        # Rimuove la vecchia associazione inversa.
-        if old_href is not None:
-            self._uids.pop(old_href, None)
-    
-        self._hrefs[uid] = href
-        self._uids[href] = uid
-    
+
+        updated_hrefs = self._hrefs.copy()
+        updated_hrefs[uid] = href
         with self._atomic_write(self._hrefs_path, "w") as f:
-            json.dump(self._hrefs, f)
-    
+            json.dump(updated_hrefs, f)
+
+        self._hrefs = updated_hrefs
+        self._uids = {mapped_href: mapped_uid
+                      for mapped_uid, mapped_href in updated_hrefs.items()}
+
     def get_uid(self, href):
         return self._uids.get(href, href[:-len(self._suffix)])
 
@@ -146,6 +143,16 @@ class Collection(storage.Collection, CollectionHrefMappingsMixin):
                         radicale_item.check_and_sanitize_items(
                             [vobject_item], max_vevent_rrule_occurrence, tag=tag)
                         item = radicale_item.Item(collection=extra, vobject_item=vobject_item, uid=uid)
+                        expected_component = {
+                            "calendars": "VEVENT",
+                            "tasks": "VTODO",
+                            "memos": "VJOURNAL",
+                        }.get(sync_type)
+                        if (expected_component is not None
+                                and item.component_name != expected_component):
+                            raise ValueError(
+                                "Component %s is not supported by %s collection" %
+                                (item.component_name, sync_type))
                         item.prepare()
                         extra.upload(href, item, update_decsync=False)
                 except Exception:
@@ -162,99 +169,145 @@ class Collection(storage.Collection, CollectionHrefMappingsMixin):
 
             self.load_hrefs(sync_type)
 
-def upload(self, href, orig_item, update_decsync=True):
-    update_decsync = update_decsync and hasattr(self, "decsync")
 
-    if update_decsync:
-        tag = self.get_meta("tag")
+    def upload(self, href, orig_item, update_decsync=True):
+        update_decsync = update_decsync and hasattr(self, "decsync")
 
-        # Validate the component before Radicale saves the element.
-        if tag == "VCALENDAR":
+        if self.get_meta("tag") == "VCALENDAR":
             supported = (
                 self.get_meta("C:supported-calendar-component-set")
                 or "VEVENT,VTODO,VJOURNAL"
-            ).split(",")
-
-            if len(supported) > 1 and orig_item.component_name != "VEVENT":
+            )
+            supported = [component.strip() for component in supported.split(",")]
+            if orig_item.component_name not in supported:
                 raise RuntimeError(
-                    "Component not supported by old DecSync."
+                    "Component %s is not supported by this collection." %
+                    orig_item.component_name)
+
+        if update_decsync:
+            # Normalize before saving, so that the same version
+            # of the object is used by Radicale and DecSync.
+            for component in orig_item.vobject_item.getChildren():
+                component_value = getattr(component, "value", None)
+                if isinstance(component_value, (list, tuple)):
+                    component.value = ";".join(str(x) for x in component_value)
+
+        try:
+            result = super().upload(href, orig_item)
+        except Exception:
+            log.logger.error(
+                "radicale_storage_decsync: failed to store resource "
+                "(path=%r, href=%r)",
+                self.path, href, exc_info=True)
+            raise
+
+        if isinstance(result, tuple):
+            item = next((x for x in result if hasattr(x, "uid")), result[1])
+            old_item = result[1]
+        else:
+            item = result
+            old_item = None
+
+        if update_decsync:
+            old_href = self._hrefs.get(item.uid)
+            try:
+                self.set_href(item.uid, href)
+                self.decsync.set_entry(
+                    ["resources", item.uid],
+                    None,
+                    item.serialize()
                 )
+            except Exception:
+                log.logger.error(
+                    "radicale_storage_decsync: failed to export resource "
+                    "(path=%r, href=%r, uid=%r)",
+                    self.path, href, item.uid, exc_info=True)
+                try:
+                    if old_href is None:
+                        if item.uid in self._hrefs:
+                            updated_hrefs = self._hrefs.copy()
+                            del updated_hrefs[item.uid]
+                            with self._atomic_write(self._hrefs_path, "w") as f:
+                                json.dump(updated_hrefs, f)
+                            self._hrefs = updated_hrefs
+                            self._uids = {
+                                mapped_href: mapped_uid
+                                for mapped_uid, mapped_href in updated_hrefs.items()
+                            }
+                    elif self._hrefs.get(item.uid) != old_href:
+                        self.set_href(item.uid, old_href)
+                except Exception:
+                    log.logger.error(
+                        "radicale_storage_decsync: failed to restore href "
+                        "mapping after export failure (path=%r, uid=%r)",
+                        self.path, item.uid, exc_info=True)
+                try:
+                    if old_item is None:
+                        super().delete(href)
+                    else:
+                        super().upload(href, old_item)
+                except Exception:
+                    log.logger.error(
+                        "radicale_storage_decsync: failed to restore local "
+                        "resource after export failure (path=%r, href=%r)",
+                        self.path, href, exc_info=True)
+                raise
 
-        # Normalize before saving, so that the same version
-        # of the object is used by Radicale and DecSync.
-        for component in orig_item.vobject_item.getChildren():
-            component_value = getattr(component, "value", None)
-            if isinstance(component_value, (list, tuple)):
-                component.value = ";".join(str(x) for x in component_value)
+        return result
 
-    result = super().upload(href, orig_item)
-
-    if isinstance(result, tuple):
-        item = next((x for x in result if hasattr(x, "uid")), result[1])
-    else:
-        item = result
-
-    if update_decsync:
-        self.set_href(item.uid, href)
-        self.decsync.set_entry(
-            ["resources", item.uid],
-            None,
-            item.serialize()
-        )
-
-    return result
-    
     def delete(self, href=None, update_decsync=True):
         has_decsync = hasattr(self, "decsync")
-    
-        if href is None:
-            if update_decsync and has_decsync:
-                self.decsync.set_entry(["info"], "deleted", True)
-    
-        else:
-            uid = None
-    
-            if hasattr(self, "_uids"):
-                uid = self.get_uid(href)
-    
-            if update_decsync and has_decsync:
-                if uid is None:
-                    uid = self.get_uid(href)
+
+        try:
+            uid = self.get_uid(href) if href is not None else None
+            if href is None:
+                if update_decsync and has_decsync:
+                    self.decsync.set_entry(["info"], "deleted", True)
+            elif update_decsync and has_decsync:
                 self.decsync.set_entry(["resources", uid], None, None)
-    
-            # Rimuove e salva la mappatura locale, se esiste.
-            if uid is not None and uid in self._hrefs:
-                mapped_href = self._hrefs.pop(uid)
-                self._uids.pop(mapped_href, None)
-    
+
+            super().delete(href)
+
+            if href is not None and uid in self._hrefs:
+                updated_hrefs = self._hrefs.copy()
+                del updated_hrefs[uid]
                 with self._atomic_write(self._hrefs_path, "w") as f:
-                    json.dump(self._hrefs, f)
-    
-        super().delete(href)
+                    json.dump(updated_hrefs, f)
+                self._hrefs = updated_hrefs
+                self._uids = {
+                    mapped_href: mapped_uid
+                    for mapped_uid, mapped_href in updated_hrefs.items()
+                }
+        except Exception:
+            log.logger.error(
+                "radicale_storage_decsync: failed to delete resource "
+                "(path=%r, href=%r)",
+                self.path, href, exc_info=True)
+            raise
 
     def set_meta(self, props, update_decsync=True):
         props = props.copy()
-    
+
         old_components = self.get_meta("C:supported-calendar-component-set")
         if (
             "C:supported-calendar-component-set" in props
             and old_components is not None
         ):
             props["C:supported-calendar-component-set"] = old_components
-    
+
         for key, value in props.items():
             old_value = self.get_meta(key)
             if old_value == value:
                 continue
-    
+
             if key == "D:displayname":
                 if update_decsync and hasattr(self, "decsync"):
                     self.decsync.set_entry(["info"], "name", value)
-    
+
             elif key == "ICAL:calendar-color":
                 if update_decsync and hasattr(self, "decsync"):
                     self.decsync.set_entry(["info"], "color", value)
-    
+
         super().set_meta(props)
 
     def _set_meta_key(self, key, value, update_decsync=True):
@@ -264,7 +317,8 @@ def upload(self, href, orig_item, update_decsync=True):
 
     @property
     def etag(self):
-        self.decsync.execute_all_new_entries(self)
+        if hasattr(self, "decsync"):
+            self.decsync.execute_all_new_entries(self)
         return super().etag
 
     def sync(self, old_token=None):
@@ -339,24 +393,24 @@ class Storage(storage.Storage):
 
     def move(self, item, to_collection, to_href):
         raise NotImplementedError
-        
+
     def create_collection(self, href, items=None, props=None):
         attributes = _get_attributes_from_path(href)
-    
+
         if props is None or len(attributes) != 2:
             return super().create_collection(href, items, props)
-    
+
         username, collection = attributes
         props = props.copy()
         tag = props.get("tag")
-    
+
         if tag == "VADDRESSBOOK":
             sync_type = "contacts"
             collection_items = items
-    
+
         elif tag == "VCALENDAR":
             components = props.get("C:supported-calendar-component-set")
-    
+
             if components is None:
                 if collection.startswith("calendars-"):
                     components = "VEVENT"
@@ -366,28 +420,30 @@ class Storage(storage.Storage):
                     components = "VJOURNAL"
                 else:
                     components = "VEVENT"
-    
+
             components = [
                 component.strip()
                 for component in components.split(",")
                 if component.strip()
             ]
-    
+
             if not components:
                 raise RuntimeError("No calendar components specified")
-    
+
             component_to_sync_type = {
                 "VEVENT": "calendars",
                 "VTODO": "tasks",
                 "VJOURNAL": "memos",
             }
-    
+
             for component in components:
                 if component not in component_to_sync_type:
                     raise RuntimeError("Unknown component " + component)
-    
+
             sync_type = component_to_sync_type[components[0]]
-    
+            if items is not None:
+                items = list(items)
+
             def items_for(component_name):
                 if items is None:
                     return None
@@ -395,44 +451,42 @@ class Storage(storage.Storage):
                     item for item in items
                     if item.component_name == component_name
                 ]
-    
+
             # Create collections for add-ons
             for extra_component in components[1:]:
-                extra_sync_type = component_to_sync_type[extra_component]
                 tmp_props = props.copy()
                 tmp_props["C:supported-calendar-component-set"] = extra_component
-    
-                # Se l'href non corrisponde al tipo, la chiamata ricorsiva
-                # ricaverà il percorso corretto in base a extra_sync_type.
+
                 self.create_collection(
                     href,
                     items_for(extra_component),
                     tmp_props,
                 )
-    
+
             # The main collection manages the first component
             props["C:supported-calendar-component-set"] = components[0]
             collection_items = items_for(components[0])
-    
+
         else:
             raise RuntimeError("Unknown tag " + str(tag))
-    
-        if collection.startswith(sync_type + "-"):
-            path = href
-        else:
-            path = "/%s/%s-%s/" % (username, sync_type, collection)
-    
+
+        collection_name = collection
+        for prefix in ("contacts", "calendars", "tasks", "memos"):
+            if collection_name.startswith(prefix + "-"):
+                collection_name = collection_name[len(prefix) + 1:]
+                break
+        path = "/%s/%s-%s/" % (username, sync_type, collection_name)
+
         result = super().create_collection(path, None, props)
-    
+
         if isinstance(result, tuple):
             col = next((x for x in result if hasattr(x, "get_href")), result[0])
         else:
             col = result
-    
+
         if collection_items is not None:
             for item in collection_items:
                 item_href = col.get_href(item.uid)
                 col.upload(item_href, item)
-    
+
         return result
-    
