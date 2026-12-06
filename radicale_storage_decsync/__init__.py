@@ -233,22 +233,28 @@ def upload(self, href, orig_item, update_decsync=True):
         super().delete(href)
 
     def set_meta(self, props, update_decsync=True):
+        props = props.copy()
+    
+        old_components = self.get_meta("C:supported-calendar-component-set")
+        if (
+            "C:supported-calendar-component-set" in props
+            and old_components is not None
+        ):
+            props["C:supported-calendar-component-set"] = old_components
+    
         for key, value in props.items():
             old_value = self.get_meta(key)
             if old_value == value:
                 continue
-                
+    
             if key == "D:displayname":
                 if update_decsync and hasattr(self, "decsync"):
                     self.decsync.set_entry(["info"], "name", value)
-                    
+    
             elif key == "ICAL:calendar-color":
                 if update_decsync and hasattr(self, "decsync"):
                     self.decsync.set_entry(["info"], "color", value)
-                    
-            elif key == "C:supported-calendar-component-set" and old_value != None:
-                # Changing the supported components is not allowed
-                props[key] = old_value
+    
         super().set_meta(props)
 
     def _set_meta_key(self, key, value, update_decsync=True):
