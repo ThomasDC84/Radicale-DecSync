@@ -1,6 +1,32 @@
 > ⚠️  **Maintenance Notice:** This is an actively maintained fork of 39aldo39/Radicale-DecSync, updated for compatibility with Python 3.12+ and Radicale 3.x.  
 > ⚠️  **Disclaimer:** I am not adding functionality.  These are bug fix and compatibility releases.  Thank you for any input.
 
+Quick Install Instructions:
+------------
+```
+python3 -m pip install "git+https://github.com/ThomasDC84/Radicale-DecSync.git"
+
+git clone https://github.com/johnspade/Radicale-DecSync.git
+cd Radicale-DecSync
+python3 -m pip install .
+```
+
+> BASIC CONFIGURATION FILE (TO EDIT):
+```
+[storage]
+type = radicale_storage_decsync
+filesystem_folder = /.var/lib/radicale/collections
+decsync_dir = /path/to/decsync-dir
+
+[auth]
+type = htpasswd
+htpasswd_filename = /path/to/.var/lib/radicale/users
+htpasswd_encryption = bcrypt
+```
+> End of personal notes
+
+------------
+
 Radicale DecSync
 ================
 
