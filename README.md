@@ -23,6 +23,11 @@ type = htpasswd
 htpasswd_filename = /path/to/.var/lib/radicale/users
 htpasswd_encryption = bcrypt
 ```
+
+LAUNCH WITH:
+```
+python3 -m radicale --config ~/.config/radicale/config
+```
 > End of personal notes
 
 ------------
