@@ -24,11 +24,32 @@ class CollectionHrefMappingsMixin:
         else:
             self._suffix = ".ics"
         self._hrefs_path = os.path.join(self._filesystem_path, ".Radicale.hrefs")
+
         try:
-            with open(self._hrefs_path) as f:
+            with open(self._hrefs_path, encoding="utf-8") as f:
                 self._hrefs = json.load(f)
-        except:
+        except FileNotFoundError:
+            # Normale al primo avvio: non ci sono ancora mappature.
             self._hrefs = {}
+        except json.JSONDecodeError:
+            log.logger.error(
+                "radicale_storage_decsync: invalid JSON in %s",
+                self._hrefs_path,
+                exc_info=True,
+            )
+            raise
+        except OSError:
+            log.logger.error(
+                "radicale_storage_decsync: cannot read %s",
+                self._hrefs_path,
+                exc_info=True,
+            )
+            raise
+        
+        if not isinstance(self._hrefs, dict):
+            raise ValueError(
+                "Invalid href mapping format in " + self._hrefs_path
+            )            
         self._uids = {}
         for uid, href in self._hrefs.items():
             self._uids[href] = uid
