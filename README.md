@@ -6,7 +6,7 @@ Quick Install Instructions:
 ```
 python3 -m pip install "git+https://github.com/ThomasDC84/Radicale-DecSync.git"
 
-git clone https://github.com/johnspade/Radicale-DecSync.git
+git clone https://github.com/ThomasDC84/Radicale-DecSync.git
 cd Radicale-DecSync
 python3 -m pip install .
 ```
